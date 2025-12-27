@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CyberHand v2.1 | Infinite Zoom</title>
+<style>
+    :root {
+    --neon-cyan: #00f3ff;
+    --neon-pink: #ff00ff;
+    --neon-green: #0aff00;
+    --bg-color: #050505;
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+}
+
+body {
+    background-color: var(--bg-color);
+    font-family: 'Courier New', Courier, monospace;
+    overflow: hidden;
+    color: white;
+}
+
+#canvas {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 1;
+}
+
+/* --- HUD & UI --- */
+#hud {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 10;
+    pointer-events: none;
+    padding: 30px;
+}
+
+.top-left {
+    position: absolute;
+    top: 30px;
+    left: 30px;
+}
+
+.status-box {
+    border-left: 3px solid var(--neon-cyan);
+    padding-left: 15px;
+    margin-bottom: 20px;
+}
+
+#fps {
+    display: block;
+    font-size: 14px;
+    color: rgba(255,255,255,0.7);
+    margin-bottom: 5px;
+}
+
+#gesture {
+    font-size: 24px;
+    font-weight: bold;
+    color: var(--neon-cyan);
+    text-shadow: 0 0 10px var(--neon-cyan);
+}
+
+.blink {
+    animation: blinker 1s linear infinite;
+}
+
+@keyframes blinker {
+    50% { opacity: 0.5; }
+}
+
+.instructions {
+    background: rgba(0, 243, 255, 0.05);
+    padding: 15px;
+    border: 1px solid rgba(0, 243, 255, 0.2);
+    backdrop-filter: blur(2px);
+    width: 250px;
+}
+
+.instructions p {
+    font-size: 12px;
+    margin-bottom: 8px;
+    color: rgba(255,255,255,0.8);
+    display: flex;
+    justify-content: space-between;
+}
+
+.key {
+    color: var(--neon-pink);
+    font-weight: bold;
+}
+
+/* --- Camera Feed (Top Right) --- */
+.cam-container {
+    position: fixed;
+    top: 30px;
+    right: 30px;
+    width: 240px;
+    height: 180px;
+    z-index: 20; /* Above canvas */
+    border: 2px solid var(--neon-cyan);
+    background: #000;
+    box-shadow: 0 0 15px rgba(0, 243, 255, 0.3);
+    overflow: hidden;
+}
+
+.input_video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1); /* Mirror effect */
+    opacity: 0.6; /* Slight transparency for hologram feel */
+}
+
+/* Scanlines over video */
+.cam-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: repeating-linear-gradient(
+        0deg,
+        rgba(0, 243, 255, 0.1),
+        rgba(0, 243, 255, 0.1) 1px,
+        transparent 1px,
+        transparent 2px
+    );
+    pointer-events: none;
+}
+
+/* --- Loader --- */
+#loading {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    background: var(--bg-color);
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    color: var(--neon-cyan);
+}
+
+.loader {
+    width: 60px;
+    height: 60px;
+    border: 5px solid transparent;
+    border-top-color: var(--neon-cyan);
+    border-left-color: var(--neon-pink);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    margin-bottom: 20px;
+    box-shadow: 0 0 20px var(--neon-cyan);
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>
+    
+    <!-- MediaPipe Dependencies -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+    <!-- Loading Overlay -->
+    <div id="loading">
+        <div class="loader"></div>
+        <p>INITIALIZING NEURAL LINK...</p>
+        <p class="subtext">Allow camera access to begin</p>
+    </div>
+
+    <!-- UI Overlay (HUD) -->
+    <div id="hud">
+        <div class="top-left">
+            <div class="status-box">
+                <span id="fps">FPS: 00</span>
+                <span id="gesture" class="blink">SYSTEM STANDBY</span>
+            </div>
+            <div class="instructions">
+                <p> <span class="key">MOVE</span> Pan View </p>
+                <p> <span class="key">PINCH</span> Infinite Zoom </p>
+                <p> <span class="key">FIST</span> Repel / Force Push </p>
+                <p> <span class="key">OPEN PALM</span> Time Freeze </p>
+                <p> <span class="key">2 HANDS</span> Rotate World </p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Live Camera Feed (HUD Style) -->
+    <div class="cam-container">
+        <video class="input_video"></video>
+        <div class="cam-overlay"></div>
+    </div>
+
+    <!-- The Scene -->
+    <canvas id="canvas"></canvas>
+
+<script>
+/**
+ * CYBERHAND v2.1 CORE (Infinite Zoom Edition)
+ */
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d', { alpha: false });
+const videoElement = document.querySelector('.input_video');
+const loadingScreen = document.getElementById('loading');
+const fpsDisplay = document.getElementById('fps');
+const gestureDisplay = document.getElementById('gesture');
+
+// Configuration
+const INITIAL_PARTICLE_COUNT = 3000;
+const MAX_PARTICLES = 8000; // Cap to prevent crashing browser
+const Z_DEPTH = 1500;
+const FOCAL_LENGTH = 400;
+
+// State
+let width, height;
+let particles = [];
+let handsData = [];
+let lastTime = 0;
+let cameraOffset = { x: 0, y: 0, z: 0, rot: 0 };
+let targetOffset = { x: 0, y: 0, z: 0, rot: 0 };
+
+// Particle Class
+class Particle {
+    constructor(startX, startY, startZ) {
+        this.reset(startX, startY, startZ);
+    }
+
+    reset(startX, startY, startZ) {
+        // If coordinates provided, use them (for spawning in distance)
+        // Otherwise random (for initial setup)
+        if (startX !== undefined) {
+            this.x = startX;
+            this.y = startY;
+            this.z = startZ;
+        } else {
+            this.x = (Math.random() - 0.5) * width * 4;
+            this.y = (Math.random() - 0.5) * height * 4;
+            this.z = (Math.random() - 0.5) * Z_DEPTH * 2;
+        }
+        
+        this.baseX = this.x;
+        this.baseY = this.y;
+        this.baseZ = this.z;
+        this.vx = 0;
+        this.vy = 0;
+        this.vz = 0;
+        this.size = Math.random() * 2 + 0.5;
+        this.hue = Math.random() > 0.5 ? 180 : 300; // Cyan/Magenta
+    }
+
+    update(interactionPoint, isPinching, isFist, isFrozen) {
+        // 1. Camera Transform
+        let relativeX = this.x - cameraOffset.x;
+        let relativeY = this.y - cameraOffset.y;
+        let relativeZ = this.z - cameraOffset.z;
+
+        // INFINITE RECYCLING LOGIC
+        // If particle passes behind camera, throw it to the far front
+        if (relativeZ <= -FOCAL_LENGTH) {
+            this.z += Z_DEPTH * 2; // Jump forward in Z space
+            this.baseZ = this.z;
+            // Scramble X/Y slightly so they don't look repetitive
+            this.x = (Math.random() - 0.5) * width * 4 + cameraOffset.x;
+            this.y = (Math.random() - 0.5) * height * 4 + cameraOffset.y;
+            this.baseX = this.x;
+            this.baseY = this.y;
+            return; // Don't draw this frame
+        }
+
+        // Rotation
+        if (cameraOffset.rot !== 0) {
+            const cos = Math.cos(cameraOffset.rot);
+            const sin = Math.sin(cameraOffset.rot);
+            const rx = relativeX * cos - relativeY * sin;
+            const ry = relativeX * sin + relativeY * cos;
+            relativeX = rx;
+            relativeY = ry;
+        }
+
+        // 2. Physics & Interaction
+        if (!isFrozen && interactionPoint) {
+            const dx = relativeX - interactionPoint.x;
+            const dy = relativeY - interactionPoint.y;
+            const distSq = dx * dx + dy * dy;
+            const radius = isFist ? 150000 : 50000; 
+
+            if (distSq < radius) {
+                const force = (radius - distSq) / radius;
+                const angle = Math.atan2(dy, dx);
+                
+                let strength = 0;
+                if (isPinching) strength = -30 * force; 
+                else if (isFist) strength = 80 * force; 
+                else strength = 5 * force; 
+
+                this.vx += Math.cos(angle) * strength;
+                this.vy += Math.sin(angle) * strength;
+            }
+        }
+
+        // Elasticity (Return home)
+        if (!isFrozen) {
+            this.vx += (this.baseX - this.x) * 0.01;
+            this.vy += (this.baseY - this.y) * 0.01;
+            this.vz += (this.baseZ - this.z) * 0.01;
+        }
+
+        // Friction
+        const friction = isFrozen ? 0.6 : 0.92;
+        this.vx *= friction;
+        this.vy *= friction;
+        this.vz *= friction;
+
+        this.x += this.vx;
+        this.y += this.vy;
+        this.z += this.vz;
+
+        // 3. Projection
+        const perspective = FOCAL_LENGTH / (FOCAL_LENGTH + relativeZ);
+        
+        // Safety check for drawing
+        if (relativeZ <= -FOCAL_LENGTH) return; 
+
+        const projX = width / 2 + relativeX * perspective;
+        const projY = height / 2 + relativeY * perspective;
+        const projSize = this.size * perspective;
+
+        // Fade out as it gets closer to camera to prevent popping
+        const alpha = Math.min(1, Math.max(0, (relativeZ + FOCAL_LENGTH) / 300));
+        
+        ctx.fillStyle = `hsla(${this.hue}, 100%, 70%, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(projX, projY, projSize, 0, Math.PI * 2);
+        ctx.fill();
+    }
+}
+
+// Setup
+function init() {
+    resize();
+    window.addEventListener('resize', resize);
+    for (let i = 0; i < INITIAL_PARTICLE_COUNT; i++) particles.push(new Particle());
+    startCamera();
+    requestAnimationFrame(animate);
+}
+
+function resize() {
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = width;
+    canvas.height = height;
+}
+
+// MediaPipe Config
+const hands = new Hands({locateFile: (file) => {
+    return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+}});
+
+hands.setOptions({
+    maxNumHands: 2,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.5,
+    minTrackingConfidence: 0.5
+});
+
+hands.onResults(onResults);
+
+function startCamera() {
+    const camera = new Camera(videoElement, {
+        onFrame: async () => {
+            await hands.send({image: videoElement});
+        },
+        width: 1280,
+        height: 720
+    });
+    camera.start()
+        .then(() => loadingScreen.style.display = 'none')
+        .catch(err => {
+            console.error(err);
+            loadingScreen.innerHTML = "<h2>ERROR</h2><p>Camera access denied.</p>";
+        });
+}
+
+function onResults(results) {
+    handsData = results.multiHandLandmarks;
+}
+
+// --- GESTURE LOGIC ---
+function detectGestures() {
+    let interactX = null;
+    let interactY = null;
+    let isPinching = false;
+    let isFist = false;
+    let isFrozen = false;
+    let statusText = "SCANNING...";
+
+    if (handsData.length > 0) {
+        const h1 = handsData[0];
+        
+        const cx = (0.5 - h1[9].x) * width * 1.5;
+        const cy = (h1[9].y - 0.5) * height * 1.5;
+
+        // Smooth Camera Pan (if not frozen)
+        if (!isFrozen) {
+            targetOffset.x = -cx;
+            targetOffset.y = -cy;
+        }
+        
+        interactX = cx;
+        interactY = cy;
+
+        // 1. PINCH (Zoom)
+        const pinchDist = Math.hypot(h1[4].x - h1[8].x, h1[4].y - h1[8].y);
+        if (pinchDist < 0.05) {
+            isPinching = true;
+            statusText = "INFINITE ZOOM";
+            // Fast zoom speed
+            targetOffset.z += 25; 
+        } else {
+            // Drift zoom back slowly
+            targetOffset.z *= 0.95; 
+        }
+
+        // 2. FIST & FREEZE
+        const fingersCurled = [8, 12, 16, 20].map(tip => {
+            return h1[tip].y > h1[tip - 2].y;
+        });
+        const curledCount = fingersCurled.filter(Boolean).length;
+
+        if (curledCount === 4 && !isPinching) {
+            isFist = true;
+            statusText = "FORCE REPEL";
+        } else if (curledCount === 0 && !isPinching) {
+            isFrozen = true;
+            statusText = "TIME FREEZE";
+        } else if (!isPinching) {
+            statusText = "NAVIGATING";
+        }
+
+        // 3. ROTATE
+        if (handsData.length === 2) {
+            const h2 = handsData[1];
+            const dx = h2[9].x - h1[9].x;
+            const dy = h2[9].y - h1[9].y;
+            const angle = Math.atan2(dy, dx);
+            targetOffset.rot = angle;
+            statusText = "ROTATING";
+        } else {
+            targetOffset.rot *= 0.9;
+        }
+
+    } else {
+        targetOffset.x = Math.sin(Date.now() / 2000) * 100;
+        targetOffset.y = Math.cos(Date.now() / 2000) * 50;
+    }
+
+    cameraOffset.x += (targetOffset.x - cameraOffset.x) * 0.1;
+    cameraOffset.y += (targetOffset.y - cameraOffset.y) * 0.1;
+    cameraOffset.z += (targetOffset.z - cameraOffset.z) * 0.1;
+    cameraOffset.rot += (targetOffset.rot - cameraOffset.rot) * 0.1;
+
+    gestureDisplay.innerText = statusText;
+    gestureDisplay.style.color = isFist ? '#ff0055' : (isFrozen ? '#0aff00' : '#00f3ff');
+
+    return { x: interactX, y: interactY, isPinching, isFist, isFrozen };
+}
+
+function animate(timestamp) {
+    const dt = timestamp - lastTime;
+    lastTime = timestamp;
+    fpsDisplay.innerText = `FPS: ${Math.round(1000/dt)}`;
+
+    ctx.fillStyle = 'rgba(5, 5, 5, 0.4)';
+    ctx.fillRect(0, 0, width, height);
+
+    const { x, y, isPinching, isFist, isFrozen } = detectGestures();
+    
+    // --- INFINITE SPAWN LOGIC ---
+    // If zooming, spawn NEW particles at the horizon to increase density
+    if (isPinching && particles.length < MAX_PARTICLES) {
+        // Add 5 new particles per frame
+        for(let i=0; i<5; i++) {
+            // Spawn relative to current camera position + depth
+            const spawnX = (Math.random() - 0.5) * width * 4 + cameraOffset.x;
+            const spawnY = (Math.random() - 0.5) * height * 4 + cameraOffset.y;
+            const spawnZ = cameraOffset.z + Z_DEPTH; // Horizon
+            
+            particles.push(new Particle(spawnX, spawnY, spawnZ));
+        }
+    }
+
+    // Draw Particles
+    const interactionPoint = (x !== null) ? { x: -x, y: -y } : null;
+    particles.forEach(p => {
+        p.update(interactionPoint, isPinching, isFist, isFrozen);
+    });
+
+    requestAnimationFrame(animate);
+}
+
+init();
+</script>
+</body>
+</html>
